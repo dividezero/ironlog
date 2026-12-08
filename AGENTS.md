@@ -25,9 +25,12 @@ Run lint and typecheck before declaring any task done.
 
 ## Navigation & Routing
 
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
+- This app does not use Expo Router. Navigation is a small route stack in `App.tsx` (types in `src/nav.tsx`), with a bottom tab bar for Today, History, Progress and Settings. Screens live in `src/screens/`.
+- Data access goes through `src/db/repo.ts` (plain SQL over `expo-sqlite`); pure logic lives in `src/domain/` and is unit-tested.
+
+## Building the APK
+
+- GitHub Actions (`.github/workflows/android-apk.yml`) builds a release APK on every push to `main` and attaches it to a GitHub release.
 
 ## Building with EAS
 

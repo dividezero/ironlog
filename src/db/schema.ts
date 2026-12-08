@@ -51,4 +51,15 @@ export const MIGRATIONS: readonly string[] = [
     value TEXT NOT NULL
   );
   `,
+  `
+  CREATE TABLE session_lift (
+    session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+    exercise_id TEXT NOT NULL REFERENCES exercise(id),
+    weight_before_g INTEGER NOT NULL,
+    miss_streak_before INTEGER NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('success', 'miss', 'deload')),
+    next_weight_g INTEGER NOT NULL,
+    PRIMARY KEY (session_id, exercise_id)
+  );
+  `,
 ];

@@ -1,0 +1,108 @@
+/**
+ * End-to-end smoke test of the screens against a real (in-memory) SQLite database:
+ * first run -> start workout A -> tap sets -> finish -> history -> progress -> settings.
+ */
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+
+jest.mock('../db/database', () => {
+  const { memoryDb: make } = jest.requireActual('../test/nodeDb');
+  const { migrate } = jest.requireActual('../db/migrate');
+  let db: Promise<unknown> | null = null;
+  return {
+    getDb: () => (db ??= (async () => { const d = make(); await migrate(d); return d; })()),
+  };
+});
+jest.mock('expo-notifications', () => ({
+  setNotificationHandler: jest.fn(),
+  setNotificationChannelAsync: jest.fn(async () => null),
+  getPermissionsAsync: jest.fn(async () => ({ granted: true })),
+  requestPermissionsAsync: jest.fn(async () => ({ granted: true })),
+  scheduleNotificationAsync: jest.fn(async () => 'n1'),
+  cancelScheduledNotificationAsync: jest.fn(async () => undefined),
+  AndroidImportance: { HIGH: 5 },
+  SchedulableTriggerInputTypes: { TIME_INTERVAL: 'timeInterval' },
+}));
+jest.mock('expo-keep-awake', () => ({ useKeepAwake: jest.fn() }));
+jest.mock('expo-haptics', () => ({ impactAsync: jest.fn(async () => undefined), ImpactFeedbackStyle: { Light: 'light' } }));
+
+jest.mock('expo-crypto', () => { let n = 0; return { randomUUID: () => `u${++n}` }; });
+jest.mock('react-native-safe-area-context', () => {
+  const { View } = jest.requireActual('react-native');
+  return {
+    SafeAreaProvider: ({ children }: { children: unknown }) => children,
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    SafeAreaView: View,
+  };
+});
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const App = require('../../App').default;
+
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+async function settle() { for (let i = 0; i < 8; i++) await flush(); }
+
+test('first run through a full workout', async () => {
+  await render(<App />);
+  await settle();
+
+  // First run
+  expect(screen.getByText('Welcome')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Save and start'));
+  await settle();
+
+  // Home shows workout A at the empty bar
+  expect(screen.getByText('Workout A')).toBeTruthy();
+  expect(screen.getAllByText('20 kg').length).toBe(3);
+  await fireEvent.press(screen.getByText('Start workout A'));
+  await settle();
+
+  // Tap every squat set once (5 reps), bench sets once, row sets once
+  const chips = screen.getAllByLabelText(/set \d, not done/);
+  expect(chips.length).toBe(15);
+  for (const c of chips) {
+    await fireEvent.press(c);
+    await settle();
+  }
+  // Lower one bench set to 4
+  await fireEvent.press(screen.getByLabelText('Bench press set 5, 5 of 5 reps'));
+  await settle();
+  expect(screen.getByLabelText('Bench press set 5, 4 of 5 reps')).toBeTruthy();
+
+  // Finish (all logged, no confirm needed)
+  await fireEvent.press(screen.getByText('Finish'));
+  await settle();
+  expect(screen.getByText('Workout saved')).toBeTruthy();
+  expect(screen.getByText(/Squat: 22.5 kg next time/)).toBeTruthy();
+  expect(screen.getByText(/Bench press: 20 kg next time/)).toBeTruthy();
+  expect(screen.getByText('Workout B')).toBeTruthy();
+
+  // History
+  await fireEvent.press(screen.getByText('History'));
+  await settle();
+  expect(screen.getByText('Workout A')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Workout A'));
+  await settle();
+  expect(screen.getByText(/Missed, weight repeated/)).toBeTruthy();
+
+  // Progress and Settings render
+  await fireEvent.press(screen.getByText('Back'));
+  await settle();
+  await fireEvent.press(screen.getByText('Progress'));
+  await settle();
+  expect(screen.getByText('Current working weight')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Settings'));
+  await settle();
+  expect(screen.getByText('Export backup')).toBeTruthy();
+});
+
+test('finishing with unlogged sets asks first', async () => {
+  const spy = jest.spyOn(Alert, 'alert');
+  await render(<App />);
+  await settle();
+  await fireEvent.press(screen.getByText('Start workout B'));
+  await settle();
+  await fireEvent.press(screen.getByText('Finish'));
+  await settle();
+  expect(spy).toHaveBeenCalledWith('Finish workout?', '11 sets are not logged and will count as missed.', expect.any(Array));
+});

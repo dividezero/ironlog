@@ -23,6 +23,8 @@ jest.mock('expo-notifications', () => ({
   AndroidImportance: { HIGH: 5 },
   SchedulableTriggerInputTypes: { TIME_INTERVAL: 'timeInterval' },
 }));
+jest.mock('react-native-view-shot', () => ({ captureRef: jest.fn(async () => 'file:///tmp/card.png') }));
+jest.mock('expo-sharing', () => ({ shareAsync: jest.fn(async () => undefined) }));
 jest.mock('expo-keep-awake', () => ({ useKeepAwake: jest.fn() }));
 jest.mock('expo-haptics', () => ({ impactAsync: jest.fn(async () => undefined), ImpactFeedbackStyle: { Light: 'light' } }));
 
@@ -38,6 +40,10 @@ jest.mock('react-native-safe-area-context', () => {
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const App = require('../../App').default;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { captureRef } = require('react-native-view-shot');
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { shareAsync } = require('expo-sharing');
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 async function settle() { for (let i = 0; i < 8; i++) await flush(); }
@@ -77,14 +83,25 @@ test('first run through a full workout', async () => {
   expect(screen.getByText(/Bench press: 20 kg next time/)).toBeTruthy();
   expect(screen.getByText('Workout B')).toBeTruthy();
 
-  // Share the finished workout
+  // Share the finished workout: preview card, then image and text
   const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
   await fireEvent.press(screen.getByText('Share workout'));
+  await settle();
+  expect(screen.getByText('IRONLOG')).toBeTruthy();
+  expect(screen.getByText('2/3')).toBeTruthy();
+  expect(screen.getAllByText('next 22.5 kg')).toHaveLength(2); // squat and row
+  await fireEvent.press(screen.getByText('Share image'));
+  await settle();
+  expect(captureRef).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ format: 'png', width: 1080 }));
+  expect(shareAsync).toHaveBeenCalledWith('file:///tmp/card.png', expect.objectContaining({ mimeType: 'image/png' }));
+  await fireEvent.press(screen.getByText('Share as text'));
   await settle();
   const message = (share.mock.calls[0][0] as { message: string }).message;
   expect(message).toContain('*Workout A*');
   expect(message).toContain('✅ Squat: 20 kg, 5×5 → next 22.5 kg');
   expect(message).toContain('❌ Bench press: 20 kg, 5/5/5/5/4');
+  await fireEvent.press(screen.getByText('Close'));
+  await settle();
 
   // History
   await fireEvent.press(screen.getByText('History'));

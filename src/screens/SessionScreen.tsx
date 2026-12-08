@@ -1,10 +1,11 @@
+import { useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { getDb } from '../db/database';
 import * as repo from '../db/repo';
 import { cycleSet } from '../domain/progression';
 import { formatWeight } from '../domain/units';
 import { useNav } from '../nav';
-import { shareWorkout } from '../services/share';
+import { ShareDialog } from '../ui/ShareDialog';
 import { Button } from '../ui/Button';
 import { Card, Screen } from '../ui/Screen';
 import { SetChip } from '../ui/SetChip';
@@ -14,6 +15,7 @@ import { useData } from './useData';
 /** A finished workout. Tapping a set corrects it and re-works the weights that followed. */
 export function SessionScreen({ sessionId }: { sessionId: string }) {
   const nav = useNav();
+  const [sharing, setSharing] = useState<string | null>(null);
   const { data, reload } = useData(
     async (db) => ({ session: await repo.getSession(db, sessionId), settings: await repo.getSettings(db) }),
     [sessionId],
@@ -61,7 +63,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
               <Text style={type.body}>{session.note}</Text>
             </Card>
           ) : null}
-          <Button label="Share workout" onPress={() => shareWorkout(session.id).catch(() => undefined)} />
+          <Button label="Share workout" onPress={() => setSharing(session.id)} />
           <Button
             label="Delete this workout"
             kind="danger"
@@ -79,6 +81,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
               ])
             }
           />
+          <ShareDialog sessionId={sharing} onClose={() => setSharing(null)} />
         </>
       ) : null}
     </Screen>

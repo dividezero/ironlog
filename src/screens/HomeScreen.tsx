@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { getDb } from '../db/database';
@@ -5,7 +6,7 @@ import * as repo from '../db/repo';
 import { TEMPLATES } from '../domain/program';
 import { formatWeight, platesPerSide, toDisplay } from '../domain/units';
 import { useNav } from '../nav';
-import { shareWorkout } from '../services/share';
+import { ShareDialog } from '../ui/ShareDialog';
 import { Button } from '../ui/Button';
 import { Card, Screen } from '../ui/Screen';
 import { colors, space, type } from '../ui/theme';
@@ -22,6 +23,7 @@ export function plateHint(totalG: number, settings: repo.Settings): string {
 
 export function HomeScreen({ summary, finishedId }: { summary?: repo.FinishSummary[]; finishedId?: string }) {
   const nav = useNav();
+  const [sharing, setSharing] = useState<string | null>(null);
   const { data, reload } = useData(async (db) => {
     const [settings, exercises, states, active, history] = await Promise.all([
       repo.getSettings(db),
@@ -105,7 +107,7 @@ export function HomeScreen({ summary, finishedId }: { summary?: repo.FinishSumma
             </Text>
           ))}
           {finishedId ? (
-            <Button label="Share workout" onPress={() => shareWorkout(finishedId).catch(() => undefined)} style={{ marginTop: space(2) }} />
+            <Button label="Share workout" onPress={() => setSharing(finishedId)} style={{ marginTop: space(2) }} />
           ) : null}
         </Card>
       ) : null}
@@ -142,6 +144,7 @@ export function HomeScreen({ summary, finishedId }: { summary?: repo.FinishSumma
           {last ? <Text style={type.small}>Last workout: {new Date(last.startedAt).toLocaleDateString()}</Text> : null}
         </>
       )}
+      <ShareDialog sessionId={sharing} onClose={() => setSharing(null)} />
     </Screen>
   );
 }

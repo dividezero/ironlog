@@ -117,7 +117,7 @@ export function SettingsScreen({ onRestored }: { onRestored: () => void }) {
           ])
         }
       />
-      <Text style={[type.small, { marginTop: space(2), textAlign: 'center' }]}>Ironlog 1.1 · free and offline</Text>
+      <Text style={[type.small, { marginTop: space(2), textAlign: 'center' }]}>Ironlog 1.2 · free and offline</Text>
 
       <WeightDialog
         visible={editing !== null}

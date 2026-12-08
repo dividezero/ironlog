@@ -5,6 +5,7 @@ import * as repo from '../db/repo';
 import { TEMPLATES } from '../domain/program';
 import { formatWeight, platesPerSide, toDisplay } from '../domain/units';
 import { useNav } from '../nav';
+import { shareWorkout } from '../services/share';
 import { Button } from '../ui/Button';
 import { Card, Screen } from '../ui/Screen';
 import { colors, space, type } from '../ui/theme';
@@ -19,7 +20,7 @@ export function plateHint(totalG: number, settings: repo.Settings): string {
   return `each side: ${plates.map((p) => toDisplay(p, settings.unit)).join(' + ')}`;
 }
 
-export function HomeScreen({ summary }: { summary?: repo.FinishSummary[] }) {
+export function HomeScreen({ summary, finishedId }: { summary?: repo.FinishSummary[]; finishedId?: string }) {
   const nav = useNav();
   const { data, reload } = useData(async (db) => {
     const [settings, exercises, states, active, history] = await Promise.all([
@@ -75,7 +76,7 @@ export function HomeScreen({ summary }: { summary?: repo.FinishSummary[] }) {
                 style={{ flex: 1 }}
                 onPress={async () => {
                   const s = await repo.finishSession(await getDb(), active.id, new Date().toISOString());
-                  nav.go({ name: 'home', summary: s });
+                  nav.go({ name: 'home', summary: s, sessionId: active.id });
                   reload();
                 }}
               />
@@ -103,6 +104,9 @@ export function HomeScreen({ summary }: { summary?: repo.FinishSummary[] }) {
               </Text>
             </Text>
           ))}
+          {finishedId ? (
+            <Button label="Share workout" onPress={() => shareWorkout(finishedId).catch(() => undefined)} style={{ marginTop: space(2) }} />
+          ) : null}
         </Card>
       ) : null}
 

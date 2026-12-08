@@ -3,7 +3,7 @@
  * first run -> start workout A -> tap sets -> finish -> history -> progress -> settings.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { Alert } from 'react-native';
+import { Alert, Share } from 'react-native';
 
 jest.mock('../db/database', () => {
   const { memoryDb: make } = jest.requireActual('../test/nodeDb');
@@ -76,6 +76,15 @@ test('first run through a full workout', async () => {
   expect(screen.getByText(/Squat: 22.5 kg next time/)).toBeTruthy();
   expect(screen.getByText(/Bench press: 20 kg next time/)).toBeTruthy();
   expect(screen.getByText('Workout B')).toBeTruthy();
+
+  // Share the finished workout
+  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+  await fireEvent.press(screen.getByText('Share workout'));
+  await settle();
+  const message = (share.mock.calls[0][0] as { message: string }).message;
+  expect(message).toContain('*Workout A*');
+  expect(message).toContain('✅ Squat: 20 kg, 5×5 → next 22.5 kg');
+  expect(message).toContain('❌ Bench press: 20 kg, 5/5/5/5/4');
 
   // History
   await fireEvent.press(screen.getByText('History'));

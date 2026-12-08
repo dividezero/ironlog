@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type { FinishSummary } from './db/repo';
 
 export type Route =
-  | { name: 'home'; summary?: FinishSummary[] }
+  | { name: 'home'; summary?: FinishSummary[]; sessionId?: string }
   | { name: 'history' }
   | { name: 'progress' }
   | { name: 'settings' }

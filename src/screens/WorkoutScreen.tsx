@@ -112,7 +112,7 @@ export function WorkoutScreen({ sessionId }: { sessionId: string }) {
     const go = async () => {
       await stopRest();
       const summary = await repo.finishSession(await getDb(), session.id, new Date().toISOString());
-      nav.go({ name: 'home', summary });
+      nav.go({ name: 'home', summary, sessionId: session.id });
     };
     if (untapped === 0) return go();
     Alert.alert(

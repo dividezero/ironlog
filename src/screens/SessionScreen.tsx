@@ -4,6 +4,7 @@ import * as repo from '../db/repo';
 import { cycleSet } from '../domain/progression';
 import { formatWeight } from '../domain/units';
 import { useNav } from '../nav';
+import { shareWorkout } from '../services/share';
 import { Button } from '../ui/Button';
 import { Card, Screen } from '../ui/Screen';
 import { SetChip } from '../ui/SetChip';
@@ -60,6 +61,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
               <Text style={type.body}>{session.note}</Text>
             </Card>
           ) : null}
+          <Button label="Share workout" onPress={() => shareWorkout(session.id).catch(() => undefined)} />
           <Button
             label="Delete this workout"
             kind="danger"

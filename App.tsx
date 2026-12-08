@@ -94,7 +94,7 @@ function Root() {
       <View style={styles.root} key={epoch}>
         <View style={{ flex: 1 }}>
           {r.name === 'setup' && <SetupScreen onDone={() => setStack([{ name: 'home' }])} />}
-          {r.name === 'home' && <HomeScreen summary={r.summary} />}
+          {r.name === 'home' && <HomeScreen summary={r.summary} finishedId={r.sessionId} />}
           {r.name === 'history' && <HistoryScreen />}
           {r.name === 'progress' && <ProgressScreen />}
           {r.name === 'settings' && (

@@ -1,6 +1,7 @@
 import { DEFAULT_EXERCISES, nextTemplate, type ExerciseConfig, type ExerciseId, type TemplateId } from '../domain/program';
 import { progress, type LiftState, type Outcome, type SetResult } from '../domain/progression';
 import { DEFAULT_GEAR, type Unit } from '../domain/units';
+import { cleanAccessoryName } from '../domain/accessories';
 import type { Db } from './db';
 
 // ---------- settings ----------
@@ -143,6 +144,16 @@ export interface SessionLift {
   nextWeightG: number | null;
 }
 
+/** An optional extra exercise logged in a session. It never affects progression. */
+export interface SessionAccessory {
+  id: string;
+  accessoryId: string;
+  name: string;
+  weightG: number;
+  targetReps: number;
+  sets: SetEntry[];
+}
+
 export interface SessionDetail {
   id: string;
   templateId: TemplateId;
@@ -151,6 +162,7 @@ export interface SessionDetail {
   status: SessionStatus;
   note: string | null;
   lifts: SessionLift[];
+  accessories: SessionAccessory[];
 }
 
 interface SessionRow {
@@ -247,7 +259,130 @@ export async function getSession(db: Db, id: string): Promise<SessionDetail | nu
     status: s.status,
     note: s.note,
     lifts,
+    accessories: await getSessionAccessories(db, id),
   };
+}
+
+async function getSessionAccessories(db: Db, sessionId: string): Promise<SessionAccessory[]> {
+  const rows = await db.getAllAsync<{ id: string; accessory_id: string; name: string; weight_g: number; target_reps: number }>(
+    `SELECT sa.id, sa.accessory_id, a.name, sa.weight_g, sa.target_reps
+       FROM session_accessory sa JOIN accessory a ON a.id = sa.accessory_id
+      WHERE sa.session_id = ? ORDER BY sa.position`,
+    [sessionId],
+  );
+  const sets = await db.getAllAsync<{ id: string; session_accessory_id: string; set_index: number; reps_done: number | null }>(
+    `SELECT s.id, s.session_accessory_id, s.set_index, s.reps_done
+       FROM accessory_set s JOIN session_accessory sa ON sa.id = s.session_accessory_id
+      WHERE sa.session_id = ? ORDER BY s.set_index`,
+    [sessionId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    accessoryId: r.accessory_id,
+    name: r.name,
+    weightG: r.weight_g,
+    targetReps: r.target_reps,
+    sets: sets
+      .filter((x) => x.session_accessory_id === r.id)
+      .map((x) => ({ id: x.id, index: x.set_index, targetReps: r.target_reps, repsDone: x.reps_done })),
+  }));
+}
+
+// ---------- accessory exercises ----------
+
+export interface AccessoryChoice {
+  name: string;
+  /** What was done last time, to prefill the next one. Null if it was never logged. */
+  last: { weightG: number; sets: number; reps: number } | null;
+}
+
+/** Accessories logged before, most recently used first, with their last weight, sets and reps. */
+export async function listAccessories(db: Db): Promise<AccessoryChoice[]> {
+  const rows = await db.getAllAsync<{ name: string; weight_g: number | null; target_reps: number | null; sets: number | null }>(
+    `SELECT a.name, last.weight_g, last.target_reps,
+            (SELECT COUNT(*) FROM accessory_set WHERE session_accessory_id = last.id) AS sets
+       FROM accessory a
+       LEFT JOIN session_accessory last ON last.id = (
+         SELECT sa.id FROM session_accessory sa JOIN session s ON s.id = sa.session_id
+          WHERE sa.accessory_id = a.id ORDER BY s.started_at DESC, sa.position DESC LIMIT 1)
+       LEFT JOIN session s ON s.id = last.session_id
+      ORDER BY s.started_at IS NULL, s.started_at DESC, a.name`,
+    [],
+  );
+  return rows.map((r) => ({
+    name: r.name,
+    last: r.weight_g === null || r.target_reps === null ? null : { weightG: r.weight_g, sets: r.sets ?? 0, reps: r.target_reps },
+  }));
+}
+
+export interface NewAccessory {
+  name: string;
+  sets: number;
+  reps: number;
+  weightG: number;
+}
+
+/** Adds an accessory to the end of a session. Reuses an earlier exercise with the same name (any capitalisation). */
+export async function addAccessory(db: Db, newId: () => string, sessionId: string, input: NewAccessory, now: string): Promise<string> {
+  const name = cleanAccessoryName(input.name);
+  if (!name) throw new Error('Give the exercise a name.');
+  const sets = Math.max(1, Math.min(20, Math.round(input.sets)));
+  const reps = Math.max(1, Math.min(100, Math.round(input.reps)));
+  const weightG = Math.max(0, Math.round(input.weightG));
+  const entryId = newId();
+
+  await db.withTransactionAsync(async () => {
+    let accessory = await db.getFirstAsync<{ id: string }>('SELECT id FROM accessory WHERE name = ?', [name]);
+    if (!accessory) {
+      accessory = { id: newId() };
+      await db.runAsync('INSERT INTO accessory (id, name, created_at) VALUES (?, ?, ?)', [accessory.id, name, now]);
+    }
+    const pos = await db.getFirstAsync<{ next: number }>(
+      'SELECT COALESCE(MAX(position) + 1, 0) AS next FROM session_accessory WHERE session_id = ?',
+      [sessionId],
+    );
+    await db.runAsync(
+      'INSERT INTO session_accessory (id, session_id, accessory_id, position, weight_g, target_reps) VALUES (?, ?, ?, ?, ?, ?)',
+      [entryId, sessionId, accessory.id, pos?.next ?? 0, weightG, reps],
+    );
+    for (let i = 0; i < sets; i++) {
+      await db.runAsync('INSERT INTO accessory_set (id, session_accessory_id, set_index, reps_done) VALUES (?, ?, ?, NULL)', [
+        newId(),
+        entryId,
+        i,
+      ]);
+    }
+  });
+  return entryId;
+}
+
+export async function setAccessoryReps(db: Db, setId: string, reps: number | null, now: string): Promise<void> {
+  await db.runAsync('UPDATE accessory_set SET reps_done = ?, logged_at = ? WHERE id = ?', [reps, reps === null ? null : now, setId]);
+}
+
+export async function setAccessoryWeight(db: Db, entryId: string, weightG: number): Promise<void> {
+  await db.runAsync('UPDATE session_accessory SET weight_g = ? WHERE id = ?', [Math.max(0, Math.round(weightG)), entryId]);
+}
+
+/** Adds one more set to an accessory in a session. */
+export async function addAccessorySet(db: Db, newId: () => string, entryId: string): Promise<void> {
+  const row = await db.getFirstAsync<{ next: number }>(
+    'SELECT COALESCE(MAX(set_index) + 1, 0) AS next FROM accessory_set WHERE session_accessory_id = ?',
+    [entryId],
+  );
+  await db.runAsync('INSERT INTO accessory_set (id, session_accessory_id, set_index, reps_done) VALUES (?, ?, ?, NULL)', [
+    newId(),
+    entryId,
+    row?.next ?? 0,
+  ]);
+}
+
+/** Removes an accessory (and its sets) from one session. The exercise stays in the list for next time. */
+export async function removeAccessory(db: Db, entryId: string): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM accessory_set WHERE session_accessory_id = ?', [entryId]);
+    await db.runAsync('DELETE FROM session_accessory WHERE id = ?', [entryId]);
+  });
 }
 
 /** Saves one set tap. Called on every tap, so a killed app loses nothing. */
@@ -320,6 +455,11 @@ export async function discardSession(db: Db, sessionId: string): Promise<void> {
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM set_log WHERE session_id = ?', [sessionId]);
     await db.runAsync('DELETE FROM session_lift WHERE session_id = ?', [sessionId]);
+    await db.runAsync(
+      'DELETE FROM accessory_set WHERE session_accessory_id IN (SELECT id FROM session_accessory WHERE session_id = ?)',
+      [sessionId],
+    );
+    await db.runAsync('DELETE FROM session_accessory WHERE session_id = ?', [sessionId]);
     await db.runAsync('DELETE FROM session WHERE id = ?', [sessionId]);
   });
 }
@@ -383,6 +523,8 @@ export interface HistoryItem {
   templateId: TemplateId;
   startedAt: string;
   lifts: { name: string; weightG: number; outcome: Outcome }[];
+  /** Names of the accessory exercises done, in order. */
+  accessories: string[];
 }
 
 export async function listHistory(db: Db): Promise<HistoryItem[]> {
@@ -398,6 +540,10 @@ export async function listHistory(db: Db): Promise<HistoryItem[]> {
        FROM session_lift sl JOIN exercise e ON e.id = sl.exercise_id`,
     [],
   );
+  const extras = await db.getAllAsync<{ session_id: string; name: string }>(
+    'SELECT sa.session_id, a.name FROM session_accessory sa JOIN accessory a ON a.id = sa.accessory_id ORDER BY sa.position',
+    [],
+  );
   return sessions.map((s) => ({
     id: s.id,
     templateId: s.template_id,
@@ -406,6 +552,7 @@ export async function listHistory(db: Db): Promise<HistoryItem[]> {
       .filter((l) => l.session_id === s.id)
       .sort((a, b) => a.position - b.position)
       .map((l) => ({ name: l.name, weightG: l.weight_g, outcome: l.outcome })),
+    accessories: extras.filter((x) => x.session_id === s.id).map((x) => x.name),
   }));
 }
 
@@ -429,7 +576,20 @@ export async function weightHistory(db: Db, exerciseId: string): Promise<WeightP
 
 // ---------- backup ----------
 
-const BACKUP_TABLES = ['exercise', 'lift_state', 'workout_template', 'session', 'set_log', 'session_lift', 'settings'] as const;
+const BACKUP_TABLES = [
+  'exercise',
+  'lift_state',
+  'workout_template',
+  'session',
+  'set_log',
+  'session_lift',
+  'settings',
+  'accessory',
+  'session_accessory',
+  'accessory_set',
+] as const;
+/** Tables added after the first release; backups made before them simply don't have them. */
+const OPTIONAL_TABLES: readonly string[] = ['accessory', 'session_accessory', 'accessory_set'];
 
 export interface Backup {
   format: 'ironlog-backup';
@@ -452,12 +612,13 @@ export async function importBackup(db: Db, data: unknown): Promise<void> {
   }
   const tables = b.tables;
   for (const t of BACKUP_TABLES) {
+    if (tables[t] === undefined && OPTIONAL_TABLES.includes(t)) continue;
     if (!Array.isArray(tables[t])) throw new Error(`Backup is missing the ${t} table.`);
   }
   await db.withTransactionAsync(async () => {
     for (const t of [...BACKUP_TABLES].reverse()) await db.runAsync(`DELETE FROM ${t}`, []);
     for (const t of BACKUP_TABLES) {
-      for (const row of tables[t]) {
+      for (const row of tables[t] ?? []) {
         const cols = Object.keys(row);
         if (!cols.every((c) => /^[a-z_]+$/.test(c))) throw new Error('Backup has an invalid column name.');
         await db.runAsync(
@@ -479,10 +640,19 @@ export async function exportCsv(db: Db, unit: Unit): Promise<string> {
     reps_done: number | null;
     weight_g: number;
   }>(
-    `SELECT s.started_at, s.template_id, e.name, sl.set_index, sl.target_reps, sl.reps_done, sl.weight_g
-       FROM set_log sl JOIN session s ON s.id = sl.session_id JOIN exercise e ON e.id = sl.exercise_id
-      WHERE s.status = 'done'
-      ORDER BY s.started_at, e.id, sl.set_index`,
+    `SELECT started_at, template_id, name, set_index, target_reps, reps_done, weight_g FROM (
+       SELECT s.started_at, s.template_id, e.name, sl.set_index, sl.target_reps, sl.reps_done, sl.weight_g,
+              0 AS kind, e.id AS sort_key
+         FROM set_log sl JOIN session s ON s.id = sl.session_id JOIN exercise e ON e.id = sl.exercise_id
+        WHERE s.status = 'done'
+       UNION ALL
+       SELECT s.started_at, s.template_id, a.name, x.set_index, sa.target_reps, x.reps_done, sa.weight_g,
+              1 AS kind, printf('%05d', sa.position) AS sort_key
+         FROM accessory_set x JOIN session_accessory sa ON sa.id = x.session_accessory_id
+         JOIN accessory a ON a.id = sa.accessory_id JOIN session s ON s.id = sa.session_id
+        WHERE s.status = 'done'
+     )
+     ORDER BY started_at, kind, sort_key, set_index`,
     [],
   );
   const factor = unit === 'kg' ? 1000 : 453.59237;

@@ -31,6 +31,12 @@ export async function loadShareable(sessionId: string): Promise<Shareable | null
         outcome: l.outcome,
         nextWeightG: l.nextWeightG,
       })),
+      extras: session.accessories.map((a) => ({
+        name: a.name,
+        weightG: a.weightG,
+        targetReps: a.targetReps,
+        reps: a.sets.map((s) => s.repsDone),
+      })),
     },
   };
 }

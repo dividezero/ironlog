@@ -62,4 +62,28 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (session_id, exercise_id)
   );
   `,
+  `
+  CREATE TABLE accessory (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE session_accessory (
+    id TEXT PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+    accessory_id TEXT NOT NULL REFERENCES accessory(id),
+    position INTEGER NOT NULL,
+    weight_g INTEGER NOT NULL,
+    target_reps INTEGER NOT NULL
+  );
+  CREATE INDEX session_accessory_session ON session_accessory(session_id);
+  CREATE TABLE accessory_set (
+    id TEXT PRIMARY KEY NOT NULL,
+    session_accessory_id TEXT NOT NULL REFERENCES session_accessory(id) ON DELETE CASCADE,
+    set_index INTEGER NOT NULL,
+    reps_done INTEGER,
+    logged_at TEXT
+  );
+  CREATE INDEX accessory_set_parent ON accessory_set(session_accessory_id);
+  `,
 ];

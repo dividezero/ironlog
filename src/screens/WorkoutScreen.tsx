@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Pressable, StyleSheet, Text, TextInput, Vibration, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { randomUUID } from 'expo-crypto';
 import { useKeepAwake } from 'expo-keep-awake';
 import { getDb } from '../db/database';
 import * as repo from '../db/repo';
+import { ACCESSORY_REST_S } from '../domain/accessories';
 import { cycleSet } from '../domain/progression';
 import { formatWeight } from '../domain/units';
 import { useNav } from '../nav';
 import { cancelRestEnd, prepareRestNotifications, scheduleRestEnd } from '../services/rest';
+import { AccessoryDialog } from '../ui/AccessoryDialog';
 import { Button } from '../ui/Button';
 import { Card, Screen } from '../ui/Screen';
 import { SetChip } from '../ui/SetChip';
@@ -39,6 +42,8 @@ export function WorkoutScreen({ sessionId }: { sessionId: string }) {
   const [settings, setSettings] = useState<repo.Settings | null>(null);
   const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
   const [editing, setEditing] = useState<repo.SessionLift | null>(null);
+  const [editingExtra, setEditingExtra] = useState<repo.SessionAccessory | null>(null);
+  const [choices, setChoices] = useState<repo.AccessoryChoice[] | null>(null);
   const [note, setNote] = useState('');
   const buzzed = useRef(false);
   const now = useNow(restEndsAt !== null);
@@ -101,10 +106,54 @@ export function WorkoutScreen({ sessionId }: { sessionId: string }) {
 
     if (reps === null) return;
     const ok = reps >= set.targetReps;
-    const isLast = lift === session.lifts[session.lifts.length - 1] && set.index === lift.sets.length - 1;
+    const isLast =
+      lift === session.lifts[session.lifts.length - 1] && set.index === lift.sets.length - 1 && !session.accessories.length;
     if (isLast) return stopRest();
     await startRest(ok ? lift.exercise.restSuccessS : lift.exercise.restFailS, upNext(session, lift, set));
   };
+
+  const tapExtra = async (extra: repo.SessionAccessory, set: repo.SetEntry) => {
+    if (!session) return;
+    const reps = cycleSet(set.repsDone, set.targetReps);
+    setSession({
+      ...session,
+      accessories: session.accessories.map((a) =>
+        a === extra ? { ...a, sets: a.sets.map((s) => (s.id === set.id ? { ...s, repsDone: reps } : s)) } : a,
+      ),
+    });
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    await repo.setAccessoryReps(await getDb(), set.id, reps, new Date().toISOString());
+
+    if (reps === null) return;
+    const i = session.accessories.indexOf(extra);
+    const lastSet = set.index === extra.sets.length - 1;
+    if (lastSet && i === session.accessories.length - 1) return stopRest();
+    const next = lastSet ? `${session.accessories[i + 1].name}, set 1` : `${extra.name}, set ${set.index + 2}`;
+    await startRest(ACCESSORY_REST_S, next);
+  };
+
+  const openAdd = async () => setChoices(await repo.listAccessories(await getDb()));
+
+  const extraOptions = (extra: repo.SessionAccessory) =>
+    Alert.alert(extra.name, undefined, [
+      { text: 'Change weight', onPress: () => setEditingExtra(extra) },
+      {
+        text: 'Add a set',
+        onPress: async () => {
+          await repo.addAccessorySet(await getDb(), randomUUID, extra.id);
+          load();
+        },
+      },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          await repo.removeAccessory(await getDb(), extra.id);
+          load();
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
 
   const finish = async () => {
     if (!session) return;
@@ -181,7 +230,42 @@ export function WorkoutScreen({ sessionId }: { sessionId: string }) {
           </Card>
         </Pressable>
       ))}
-      <Text style={type.small}>Tap a set when you finish it. Tap again to lower the reps. Long-press a lift to change its weight.</Text>
+      {session.accessories.map((extra) => (
+        <Pressable
+          key={extra.id}
+          onLongPress={() => extraOptions(extra)}
+          delayLongPress={400}
+          accessibilityHint="Long-press to change the weight, add a set or remove it"
+        >
+          <Card>
+            <View style={styles.row}>
+              <Text style={type.heading}>{extra.name}</Text>
+              <Text style={type.number}>{extra.weightG ? formatWeight(extra.weightG, settings.unit) : 'BW'}</Text>
+            </View>
+            <View style={[styles.row, { marginTop: 2 }]}>
+              <Text style={type.small}>
+                {extra.sets.length}×{extra.targetReps} · extra
+              </Text>
+            </View>
+            <View style={styles.chips}>
+              {extra.sets.map((set) => (
+                <SetChip
+                  key={set.id}
+                  repsDone={set.repsDone}
+                  targetReps={set.targetReps}
+                  label={`${extra.name} set ${set.index + 1}`}
+                  onPress={() => tapExtra(extra, set)}
+                />
+              ))}
+            </View>
+          </Card>
+        </Pressable>
+      ))}
+      <Button label="+ Add exercise" onPress={openAdd} />
+      <Text style={type.small}>
+        Tap a set when you finish it. Tap again to lower the reps. Long-press a lift to change its weight. Extra exercises
+        are optional and don't change your 5×5 weights.
+      </Text>
       <TextInput
         value={note}
         onChangeText={setNote}
@@ -190,6 +274,34 @@ export function WorkoutScreen({ sessionId }: { sessionId: string }) {
         placeholderTextColor={colors.muted}
         multiline
         style={styles.note}
+      />
+      <AccessoryDialog
+        visible={choices !== null}
+        choices={choices ?? []}
+        stepG={repo.minStepG(settings)}
+        unit={settings.unit}
+        onCancel={() => setChoices(null)}
+        onAdd={async (input) => {
+          await repo.addAccessory(await getDb(), randomUUID, session.id, input, new Date().toISOString());
+          setChoices(null);
+          load();
+        }}
+      />
+      <WeightDialog
+        visible={editingExtra !== null}
+        title={editingExtra ? `${editingExtra.name}: weight` : ''}
+        subtitle="0 means bodyweight."
+        valueG={editingExtra?.weightG ?? 0}
+        stepG={repo.minStepG(settings)}
+        unit={settings.unit}
+        allowZero
+        onCancel={() => setEditingExtra(null)}
+        onSave={async (g) => {
+          if (!editingExtra) return;
+          await repo.setAccessoryWeight(await getDb(), editingExtra.id, g);
+          setEditingExtra(null);
+          load();
+        }}
       />
       <WeightDialog
         visible={editing !== null}
@@ -214,7 +326,8 @@ function upNext(session: repo.SessionDetail, lift: repo.SessionLift, set: repo.S
   if (set.index < lift.sets.length - 1) return `${lift.exercise.name}, set ${set.index + 2}`;
   const i = session.lifts.indexOf(lift);
   const next = session.lifts[i + 1];
-  return next ? `${next.exercise.name}, set 1` : 'Last set done';
+  if (next) return `${next.exercise.name}, set 1`;
+  return session.accessories[0] ? `${session.accessories[0].name}, set 1` : 'Last set done';
 }
 
 const styles = StyleSheet.create({

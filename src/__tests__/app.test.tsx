@@ -75,6 +75,22 @@ test('first run through a full workout', async () => {
   await settle();
   expect(screen.getByLabelText('Bench press set 5, 4 of 5 reps')).toBeTruthy();
 
+  // Add an optional extra exercise after the main lifts
+  await fireEvent.press(screen.getByText('+ Add exercise'));
+  await settle();
+  expect(screen.getByText('Add exercise')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText('Pick Lat pulldown'));
+  await fireEvent.changeText(screen.getByLabelText('Weight in kg'), '40');
+  await fireEvent.press(screen.getByText('Add'));
+  await settle();
+  expect(screen.getByText('Lat pulldown')).toBeTruthy();
+  expect(screen.getByText('40 kg')).toBeTruthy();
+  const extraSets = screen.getAllByLabelText(/Lat pulldown set \d, not done/);
+  expect(extraSets).toHaveLength(3);
+  await fireEvent.press(extraSets[0]);
+  await settle();
+  expect(screen.getByLabelText('Lat pulldown set 1, 10 of 10 reps')).toBeTruthy();
+
   // Finish (all logged, no confirm needed)
   await fireEvent.press(screen.getByText('Finish'));
   await settle();
@@ -100,6 +116,7 @@ test('first run through a full workout', async () => {
   expect(message).toContain('*Workout A*');
   expect(message).toContain('✅ Squat: 20 kg, 5×5 → next 22.5 kg');
   expect(message).toContain('❌ Bench press: 20 kg, 5/5/5/5/4');
+  expect(message).toContain('➕ Lat pulldown: 40 kg, 10');
   await fireEvent.press(screen.getByText('Close'));
   await settle();
 
@@ -107,9 +124,11 @@ test('first run through a full workout', async () => {
   await fireEvent.press(screen.getByText('History'));
   await settle();
   expect(screen.getByText('Workout A')).toBeTruthy();
+  expect(screen.getByText('+ Lat pulldown')).toBeTruthy();
   await fireEvent.press(screen.getByText('Workout A'));
   await settle();
   expect(screen.getByText(/Missed, weight repeated/)).toBeTruthy();
+  expect(screen.getByText('Extra exercise')).toBeTruthy();
 
   // Progress and Settings render
   await fireEvent.press(screen.getByText('Back'));

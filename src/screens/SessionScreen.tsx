@@ -57,6 +57,29 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
               ) : null}
             </Card>
           ))}
+          {session.accessories.map((extra) => (
+            <Card key={extra.id}>
+              <View style={styles.row}>
+                <Text style={type.heading}>{extra.name}</Text>
+                <Text style={type.number}>{extra.weightG ? formatWeight(extra.weightG, data.settings.unit) : 'BW'}</Text>
+              </View>
+              <View style={styles.chips}>
+                {extra.sets.map((set) => (
+                  <SetChip
+                    key={set.id}
+                    repsDone={set.repsDone}
+                    targetReps={set.targetReps}
+                    label={`${extra.name} set ${set.index + 1}`}
+                    onPress={async () => {
+                      await repo.setAccessoryReps(await getDb(), set.id, cycleSet(set.repsDone, set.targetReps), new Date().toISOString());
+                      reload();
+                    }}
+                  />
+                ))}
+              </View>
+              <Text style={[type.small, { marginTop: space(1) }]}>Extra exercise</Text>
+            </Card>
+          ))}
           {session.note ? (
             <Card>
               <Text style={type.small}>Note</Text>

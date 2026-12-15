@@ -1,6 +1,6 @@
 import type { ComponentRef, Ref } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { allRepsHit, workoutStats, type ShareSession } from '../domain/shareText';
+import { allRepsHit, extraScheme, extraWeight, workoutStats, type ShareSession } from '../domain/shareText';
 import { toDisplay, type Unit } from '../domain/units';
 import { colors } from './theme';
 
@@ -49,6 +49,19 @@ export function ShareCard({ session, unit, ref }: { session: ShareSession; unit:
           </View>
         );
       })}
+
+      {session.extras?.length ? (
+        <View style={styles.extras}>
+          {session.extras.map((e, i) => (
+            <View key={`${e.name}-${i}`} style={styles.extra}>
+              <Text style={styles.extraName}>+ {e.name}</Text>
+              <Text style={styles.extraDetail}>
+                {extraWeight(e, unit)} · {extraScheme(e)}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       <View style={styles.stats}>
         {minutes !== null ? (
@@ -99,6 +112,10 @@ const styles = StyleSheet.create({
   setPartial: { backgroundColor: colors.accentDim, borderColor: colors.accent },
   setText: { color: colors.text, fontSize: 13, fontWeight: '700' },
   result: { marginLeft: 'auto', fontSize: 12, fontWeight: '600' },
+  extras: { paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.border, gap: 4 },
+  extra: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
+  extraName: { color: colors.text, fontSize: 13, fontWeight: '600' },
+  extraDetail: { color: colors.muted, fontSize: 13, fontVariant: ['tabular-nums'] },
   stats: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12, marginTop: 2 },
   stat: { flex: 1 },
   statValue: { color: colors.text, fontSize: 16, fontWeight: '800' },

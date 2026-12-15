@@ -44,4 +44,30 @@ describe('workoutShareText', () => {
     expect(text).toContain('1,125 lb lifted');
     expect(text).not.toContain('min ·');
   });
+
+  it('lists extra exercises after the main lifts and counts them in the total', () => {
+    const text = workoutShareText(
+      {
+        templateId: 'A',
+        startedAt: '2026-12-08T10:00:00.000Z',
+        finishedAt: null,
+        note: null,
+        lifts: [{ name: 'Squat', weightG: 100000, targetReps: 5, reps: [5, 5, 5, 5, 5], outcome: 'success', nextWeightG: 102500 }],
+        extras: [
+          { name: 'Lat pulldown', weightG: 50000, targetReps: 10, reps: [10, 10, 10] },
+          { name: 'Dips', weightG: 0, targetReps: 10, reps: [10, 8, null] },
+          { name: 'Face pull', weightG: 10000, targetReps: 15, reps: [null, null] },
+        ],
+      },
+      'kg',
+      'en-GB',
+    );
+    expect(text.split('\n').slice(1, 6)).toEqual([
+      '✅ Squat: 100 kg, 5×5 → next 102.5 kg',
+      '➕ Lat pulldown: 50 kg, 3×10',
+      '➕ Dips: bodyweight, 10/8',
+      '➕ Face pull: 10 kg, skipped',
+      '4,000 kg lifted',
+    ]);
+  });
 });

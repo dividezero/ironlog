@@ -147,4 +147,87 @@ describe('data layer', () => {
     expect(csv.split('\n')[0]).toBe('date,workout,exercise,set,target_reps,reps_done,weight_kg');
     expect(csv.split('\n').filter(Boolean)).toHaveLength(16);
   });
+
+  describe('accessory exercises', () => {
+    it('logs accessories alongside the main lifts without touching progression', async () => {
+      const db = await freshDb();
+      const id = await repo.startSession(db, newId, now());
+      const entry = await repo.addAccessory(db, newId, id, { name: '  lat   pulldown ', sets: 3, reps: 10, weightG: 45000 }, now());
+      await repo.addAccessory(db, newId, id, { name: 'Shoulder press', sets: 3, reps: 12, weightG: 15000 }, now());
+      let s = (await repo.getSession(db, id))!;
+      expect(s.accessories.map((a) => [a.name, a.weightG, a.targetReps, a.sets.length])).toEqual([
+        ['Lat pulldown', 45000, 10, 3],
+        ['Shoulder press', 15000, 12, 3],
+      ]);
+      await repo.setAccessoryReps(db, s.accessories[0].sets[0].id, 10, now());
+      await repo.setAccessoryReps(db, s.accessories[0].sets[1].id, 8, now());
+      await repo.setAccessoryWeight(db, entry, 50000);
+      await repo.addAccessorySet(db, newId, entry);
+
+      for (const lift of s.lifts) for (const set of lift.sets) await repo.setReps(db, set.id, 5, now());
+      const summary = await repo.finishSession(db, id, now());
+      expect(summary.map((x) => x.exerciseId)).toEqual(['squat', 'bench', 'row']);
+      expect(summary.every((x) => x.outcome === 'success')).toBe(true);
+
+      s = (await repo.getSession(db, id))!;
+      expect(s.accessories[0]).toMatchObject({ weightG: 50000 });
+      expect(s.accessories[0].sets.map((x) => x.repsDone)).toEqual([10, 8, null, null]);
+      expect((await repo.listHistory(db))[0].accessories).toEqual(['Lat pulldown', 'Shoulder press']);
+    });
+
+    it('remembers accessories with their last weight, most recent first', async () => {
+      const db = await freshDb();
+      const first = await repo.startSession(db, newId, now());
+      await repo.addAccessory(db, newId, first, { name: 'Bicep curl', sets: 3, reps: 10, weightG: 10000 }, now());
+      await repo.addAccessory(db, newId, first, { name: 'Lat pulldown', sets: 3, reps: 10, weightG: 40000 }, now());
+      await repo.finishSession(db, first, now());
+      const second = await repo.startSession(db, newId, now());
+      await repo.addAccessory(db, newId, second, { name: 'LAT PULLDOWN', sets: 4, reps: 8, weightG: 45000 }, now());
+
+      const list = await repo.listAccessories(db);
+      expect(list).toEqual([
+        { name: 'Lat pulldown', last: { weightG: 45000, sets: 4, reps: 8 } },
+        { name: 'Bicep curl', last: { weightG: 10000, sets: 3, reps: 10 } },
+      ]);
+      await expect(repo.addAccessory(db, newId, second, { name: '   ', sets: 3, reps: 10, weightG: 0 }, now())).rejects.toThrow('name');
+    });
+
+    it('removes an accessory from a session, and with a discarded session', async () => {
+      const db = await freshDb();
+      const id = await repo.startSession(db, newId, now());
+      const entry = await repo.addAccessory(db, newId, id, { name: 'Dips', sets: 3, reps: 10, weightG: 0 }, now());
+      await repo.removeAccessory(db, entry);
+      expect((await repo.getSession(db, id))!.accessories).toEqual([]);
+      await repo.addAccessory(db, newId, id, { name: 'Dips', sets: 3, reps: 10, weightG: 0 }, now());
+      await repo.discardSession(db, id);
+      expect(await db.getAllAsync('SELECT * FROM accessory_set', [])).toEqual([]);
+      expect((await repo.listAccessories(db)).map((a) => a.name)).toEqual(['Dips']);
+    });
+
+    it('backs up accessories, still imports older backups, and exports them to CSV', async () => {
+      const db = await freshDb();
+      const id = await repo.startSession(db, newId, now());
+      const entry = await repo.addAccessory(db, newId, id, { name: 'Face pull', sets: 2, reps: 15, weightG: 12500 }, now());
+      const s = (await repo.getSession(db, id))!;
+      for (const lift of s.lifts) for (const set of lift.sets) await repo.setReps(db, set.id, 5, now());
+      await repo.setAccessoryReps(db, s.accessories[0].sets[0].id, 15, now());
+      await repo.finishSession(db, id, now());
+
+      const backup = JSON.parse(JSON.stringify(await repo.exportBackup(db, now())));
+      const other = memoryDb();
+      await migrate(other);
+      await repo.importBackup(other, backup);
+      expect((await repo.getSession(other, id))!.accessories).toEqual((await repo.getSession(db, id))!.accessories);
+
+      const old = { ...backup, tables: { ...backup.tables } };
+      for (const t of ['accessory', 'session_accessory', 'accessory_set']) delete old.tables[t];
+      await repo.importBackup(other, old);
+      expect((await repo.getSession(other, id))!.accessories).toEqual([]);
+
+      const csv = (await repo.exportCsv(db, 'kg')).split('\n').filter(Boolean);
+      expect(csv).toHaveLength(1 + 15 + 2);
+      expect(csv.slice(-2).map((l) => l.split(',').slice(2).join(','))).toEqual(['"Face pull",1,15,15,12.5', '"Face pull",2,15,,12.5']);
+      expect(entry).toBeTruthy();
+    });
+  });
 });

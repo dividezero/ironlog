@@ -30,6 +30,9 @@ export function HistoryScreen() {
                 </Text>
               </View>
             ))}
+            {item.accessories.length ? (
+              <Text style={[type.small, { marginTop: space(0.75) }]}>+ {item.accessories.join(', ')}</Text>
+            ) : null}
           </Card>
         </Pressable>
       ))}

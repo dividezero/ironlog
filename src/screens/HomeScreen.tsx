@@ -4,7 +4,7 @@ import { randomUUID } from 'expo-crypto';
 import { getDb } from '../db/database';
 import * as repo from '../db/repo';
 import { TEMPLATES } from '../domain/program';
-import { formatWeight, platesPerSide, toDisplay } from '../domain/units';
+import { formatWeight, platesPerSide, roundToLoadable, toDisplay } from '../domain/units';
 import { useNav } from '../nav';
 import { ShareDialog } from '../ui/ShareDialog';
 import { Button } from '../ui/Button';
@@ -16,7 +16,12 @@ const STALE_MS = 6 * 60 * 60 * 1000;
 
 export function plateHint(totalG: number, settings: repo.Settings): string {
   const plates = platesPerSide(totalG, settings.barG, settings.platesG);
-  if (!plates) return 'plates: not an exact load';
+  if (!plates) {
+    const down = roundToLoadable(totalG, settings.barG, settings.platesG, 'down');
+    const up = roundToLoadable(totalG, settings.barG, settings.platesG, 'up');
+    const options = [...new Set([down, up])].map((g) => toDisplay(g, settings.unit));
+    return `can't load with your plates: ${options.join(' or ')} ${settings.unit}`;
+  }
   if (!plates.length) return 'empty bar';
   return `each side: ${plates.map((p) => toDisplay(p, settings.unit)).join(' + ')}`;
 }

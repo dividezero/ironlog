@@ -3,7 +3,7 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { getDb } from '../db/database';
 import * as repo from '../db/repo';
 import type { ExerciseConfig } from '../domain/program';
-import { DEFAULT_GEAR, formatWeight, toDisplay, type Unit } from '../domain/units';
+import { DEFAULT_GEAR, formatWeight, STANDARD_PLATES, toDisplay, type Unit } from '../domain/units';
 import { pickAndRestoreBackup, shareBackup, shareCsv } from '../services/backup';
 import { Button } from '../ui/Button';
 import { Card, Screen } from '../ui/Screen';
@@ -15,7 +15,7 @@ const REST_GOOD = [90, 120, 180, 240];
 const REST_MISS = [180, 300, 420];
 const fmtRest = (s: number) => (s % 60 === 0 ? `${s / 60} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
 
-type Editing = { kind: 'weight' | 'increment'; exercise: ExerciseConfig } | { kind: 'bar' } | null;
+type Editing = { kind: 'weight' | 'increment'; exercise: ExerciseConfig } | { kind: 'bar' } | { kind: 'plate' } | null;
 
 export function SettingsScreen({ onRestored }: { onRestored: () => void }) {
   const [editing, setEditing] = useState<Editing>(null);
@@ -41,6 +41,30 @@ export function SettingsScreen({ onRestored }: { onRestored: () => void }) {
     for (const e of exercises) await repo.updateExercise(db, e.id, { [key]: s });
     reload();
   };
+
+  const savePlates = async (platesG: number[]) => {
+    if (!platesG.length) {
+      Alert.alert('Keep at least one plate', 'The plate math needs at least one plate size.');
+      return;
+    }
+    const changes = await repo.setPlates(await getDb(), platesG, new Date().toISOString());
+    reload();
+    if (changes.length) {
+      Alert.alert(
+        'Next weights adjusted',
+        changes
+          .map((c) => `${c.name}: ${formatWeight(c.fromG, settings.unit)} → ${formatWeight(c.toG, settings.unit)}`)
+          .join('\n') + '\n\nYour plates can\'t make the old weights, so they were rounded down.',
+      );
+    }
+  };
+
+  const togglePlate = (g: number) =>
+    run(() => savePlates(settings.platesG.includes(g) ? settings.platesG.filter((p) => p !== g) : [...settings.platesG, g]));
+
+  // Standard sizes for this unit plus any custom sizes the lifter added, heaviest first.
+  const plateChoices = [...new Set([...STANDARD_PLATES[settings.unit], ...settings.platesG])].sort((a, b) => b - a);
+  const smallJumps = exercises.filter((e) => e.incrementG > 0 && e.incrementG < step);
 
   const switchUnit = async (u: Unit) => {
     if (u === settings.unit) return;
@@ -81,7 +105,7 @@ export function SettingsScreen({ onRestored }: { onRestored: () => void }) {
       <Text style={type.small}>After a missed set</Text>
       <Choice options={REST_MISS} value={exercises[0]?.restFailS} label={fmtRest} onPick={(s) => setRest('restFailS', s)} />
 
-      <Text style={[type.heading, { marginTop: space(1) }]}>Units and plates</Text>
+      <Text style={[type.heading, { marginTop: space(1) }]}>Units and bar</Text>
       <Choice options={['kg', 'lb'] as Unit[]} value={settings.unit} label={(u) => u} onPick={switchUnit} />
       <Pressable onPress={() => setEditing({ kind: 'bar' })} accessibilityRole="button">
         <Card style={styles.row}>
@@ -89,9 +113,38 @@ export function SettingsScreen({ onRestored }: { onRestored: () => void }) {
           <Text style={type.number}>{formatWeight(settings.barG, settings.unit)}</Text>
         </Card>
       </Pressable>
+
+      <Text style={[type.heading, { marginTop: space(1) }]}>Plates at your gym</Text>
       <Text style={type.small}>
-        Plates: {settings.platesG.map((p) => toDisplay(p, settings.unit)).join(', ')} {settings.unit}
+        Tap a size to turn it on or off. The plate breakdown and weight changes only use the plates you have.
       </Text>
+      <View style={styles.plates}>
+        {plateChoices.map((g) => {
+          const on = settings.platesG.includes(g);
+          return (
+            <Pressable
+              key={g}
+              onPress={() => togglePlate(g)}
+              style={[styles.plate, on && styles.optionOn]}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: on }}
+              accessibilityLabel={`${toDisplay(g, settings.unit)} ${settings.unit} plate`}
+            >
+              <Text style={[type.body, on ? { color: '#1b1205', fontWeight: '700' } : { color: colors.muted }]}>
+                {toDisplay(g, settings.unit)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Button label="Add another plate size" onPress={() => setEditing({ kind: 'plate' })} />
+      <Text style={type.small}>Smallest jump you can load: {formatWeight(step, settings.unit)}.</Text>
+      {smallJumps.length ? (
+        <Text style={[type.small, { color: colors.accent }]}>
+          {smallJumps.map((e) => e.name).join(', ')} {smallJumps.length === 1 ? 'goes' : 'go'} up by less than that, so
+          the next weight rounds up to {formatWeight(step, settings.unit)} more.
+        </Text>
+      ) : null}
 
       <Text style={[type.heading, { marginTop: space(1) }]}>Backup</Text>
       <Text style={type.small}>Everything stays on this phone. Save a backup to Google Drive or email before changing phones.</Text>
@@ -117,32 +170,42 @@ export function SettingsScreen({ onRestored }: { onRestored: () => void }) {
           ])
         }
       />
-      <Text style={[type.small, { marginTop: space(2), textAlign: 'center' }]}>Ironlog 1.2 · free and offline</Text>
+      <Text style={[type.small, { marginTop: space(2), textAlign: 'center' }]}>Ironlog 1.4 · free and offline</Text>
 
       <WeightDialog
         visible={editing !== null}
         title={
           editing?.kind === 'bar'
             ? 'Bar weight'
-            : editing?.kind === 'weight'
+            : editing?.kind === 'plate'
+              ? 'New plate size'
+              : editing?.kind === 'weight'
               ? `${editing.exercise.name}: next weight`
               : editing
                 ? `${editing.exercise.name}: increment`
                 : ''
         }
+        subtitle={editing?.kind === 'plate' ? 'The weight of one plate.' : undefined}
         valueG={
           editing?.kind === 'bar'
             ? settings.barG
-            : editing?.kind === 'weight'
+            : editing?.kind === 'plate'
+              ? Math.min(...settings.platesG, STANDARD_PLATES[settings.unit][0])
+              : editing?.kind === 'weight'
               ? (states[editing.exercise.id]?.workingWeightG ?? 0)
               : (editing?.exercise.incrementG ?? 0)
         }
-        stepG={editing?.kind === 'increment' ? step / 2 : step}
+        stepG={editing?.kind === 'increment' || editing?.kind === 'plate' ? step / 2 : step}
         unit={settings.unit}
         allowZero={editing?.kind === 'increment'}
         onCancel={() => setEditing(null)}
         onSave={async (g) => {
           const db = await getDb();
+          if (editing?.kind === 'plate') {
+            setEditing(null);
+            if (!settings.platesG.includes(g)) await run(() => savePlates([...settings.platesG, g]));
+            return;
+          }
           if (editing?.kind === 'bar') await repo.setSetting(db, 'bar_g', String(g));
           else if (editing?.kind === 'weight') await repo.setWorkingWeight(db, editing.exercise.id, g, new Date().toISOString());
           else if (editing?.kind === 'increment') await repo.updateExercise(db, editing.exercise.id, { incrementG: g });
@@ -189,6 +252,17 @@ const styles = StyleSheet.create({
   option: {
     flex: 1,
     minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  plates: { flexDirection: 'row', flexWrap: 'wrap', gap: space(1) },
+  plate: {
+    minWidth: 64,
+    minHeight: 48,
+    paddingHorizontal: space(1.5),
     borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,

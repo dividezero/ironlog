@@ -67,6 +67,24 @@ describe('data layer', () => {
     ]);
   });
 
+  it('saves the gym\'s plates, rounds unloadable next weights down and progresses with them', async () => {
+    const db = memoryDb();
+    await migrate(db);
+    await repo.completeSetup(db, 'kg', { squat: 62500, bench: 40000, row: 40000, ohp: 30000, deadlift: 80000 }, now());
+    const changes = await repo.setPlates(db, [20000, 15000, 10000, 5000, 2500], now());
+    expect((await repo.getSettings(db)).platesG).toEqual([20000, 15000, 10000, 5000, 2500]);
+    expect(changes.map((c) => [c.exerciseId, c.fromG, c.toG])).toEqual([['squat', 62500, 60000]]);
+    await expect(repo.setPlates(db, [], now())).rejects.toThrow();
+
+    const { summary } = await doWorkout(db, () => 5);
+    // 2.5 kg increments can't be loaded without 1.25 kg plates, so each lift goes up 5 kg.
+    expect(summary.map((s) => [s.exerciseId, s.nextWeightG])).toEqual([
+      ['squat', 65000],
+      ['bench', 45000],
+      ['row', 45000],
+    ]);
+  });
+
   it('keeps taps saved across a reload of the session', async () => {
     const db = await freshDb();
     const id = await repo.startSession(db, newId, now());

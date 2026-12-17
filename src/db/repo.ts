@@ -1,6 +1,6 @@
 import { DEFAULT_EXERCISES, nextTemplate, type ExerciseConfig, type ExerciseId, type TemplateId } from '../domain/program';
 import { progress, type LiftState, type Outcome, type SetResult } from '../domain/progression';
-import { DEFAULT_GEAR, type Unit } from '../domain/units';
+import { DEFAULT_GEAR, roundToLoadable, type Unit } from '../domain/units';
 import { cleanAccessoryName } from '../domain/accessories';
 import type { Db } from './db';
 
@@ -37,6 +37,42 @@ export async function setSetting(db: Db, key: string, value: string): Promise<vo
 /** Smallest weight change that can be loaded: one of the smallest plates on each side. */
 export function minStepG(settings: Settings): number {
   return settings.platesG.length ? 2 * Math.min(...settings.platesG) : 2500;
+}
+
+/** Rounds a weight to one this bar and plate set can make. */
+export function loadable(settings: Settings): (weightG: number, dir: 'up' | 'down' | 'nearest') => number {
+  return (weightG, dir) => roundToLoadable(weightG, settings.barG, settings.platesG, dir);
+}
+
+export interface PlateChange {
+  exerciseId: ExerciseId;
+  name: string;
+  fromG: number;
+  toG: number;
+}
+
+/**
+ * Saves the plates the gym has, then moves any next weight the new plates can't make
+ * down to the closest one they can. Returns the lifts that moved.
+ */
+export async function setPlates(db: Db, platesG: readonly number[], now: string): Promise<PlateChange[]> {
+  const sizes = [...new Set(platesG.map(Math.round).filter((p) => p > 0))].sort((a, b) => b - a);
+  if (!sizes.length) throw new Error('Keep at least one plate size.');
+  const changes: PlateChange[] = [];
+  await db.withTransactionAsync(async () => {
+    await setSetting(db, 'plates_g', JSON.stringify(sizes));
+    const round = loadable(await getSettings(db));
+    const states = await getLiftStates(db);
+    for (const e of await getExercises(db)) {
+      const fromG = states[e.id]?.workingWeightG;
+      if (fromG === undefined) continue;
+      const toG = round(fromG, 'down');
+      if (toG === fromG) continue;
+      await db.runAsync('UPDATE lift_state SET working_weight_g = ?, updated_at = ? WHERE exercise_id = ?', [toG, now, e.id]);
+      changes.push({ exerciseId: e.id, name: e.name, fromG, toG });
+    }
+  });
+  return changes;
 }
 
 // ---------- exercises and lift state ----------
@@ -417,14 +453,14 @@ export async function finishSession(db: Db, sessionId: string, now: string): Pro
   if (!detail || detail.status !== 'active') return [];
   const settings = await getSettings(db);
   const states = await getLiftStates(db);
-  const step = minStepG(settings);
+  const round = loadable(settings);
   const summary: FinishSummary[] = [];
 
   await db.withTransactionAsync(async () => {
     for (const lift of detail.lifts) {
       const before = states[lift.exercise.id] ?? { workingWeightG: lift.weightG, missStreak: 0 };
       const reps: SetResult[] = lift.sets.map((s) => s.repsDone);
-      const result = progress(lift.exercise, before, reps, lift.weightG, step);
+      const result = progress(lift.exercise, before, reps, lift.weightG, round);
       await db.runAsync(
         `INSERT INTO session_lift (session_id, exercise_id, weight_before_g, miss_streak_before, outcome, next_weight_g)
          VALUES (?, ?, ?, ?, ?, ?)`,
@@ -483,7 +519,7 @@ export async function editPastSet(db: Db, setId: string, reps: number | null, no
 async function replayLift(db: Db, exerciseId: string, fromSessionId: string, now: string): Promise<void> {
   const exercise = (await getExercises(db)).find((e) => e.id === exerciseId);
   if (!exercise) return;
-  const step = minStepG(await getSettings(db));
+  const round = loadable(await getSettings(db));
   const chain = await db.getAllAsync<{ session_id: string; weight_before_g: number; miss_streak_before: number }>(
     `SELECT sl.session_id, sl.weight_before_g, sl.miss_streak_before
        FROM session_lift sl JOIN session s ON s.id = sl.session_id
@@ -500,7 +536,7 @@ async function replayLift(db: Db, exerciseId: string, fromSessionId: string, now
       'SELECT reps_done, weight_g FROM set_log WHERE session_id = ? AND exercise_id = ? ORDER BY set_index',
       [link.session_id, exerciseId],
     );
-    const result = progress(exercise, state, sets.map((s) => s.reps_done), sets[0]?.weight_g ?? state.workingWeightG, step);
+    const result = progress(exercise, state, sets.map((s) => s.reps_done), sets[0]?.weight_g ?? state.workingWeightG, round);
     await db.runAsync(
       `UPDATE session_lift SET weight_before_g = ?, miss_streak_before = ?, outcome = ?, next_weight_g = ?
         WHERE session_id = ? AND exercise_id = ?`,

@@ -139,6 +139,15 @@ test('first run through a full workout', async () => {
   await fireEvent.press(screen.getByText('Settings'));
   await settle();
   expect(screen.getByText('Export backup')).toBeTruthy();
+
+  // Turn off the 25 kg and 1.25 kg plates: the smallest jump becomes 5 kg.
+  expect(screen.getByText('Smallest jump you can load: 2.5 kg.')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText('25 kg plate'));
+  await settle();
+  await fireEvent.press(screen.getByLabelText('1.25 kg plate'));
+  await settle();
+  expect(screen.getByLabelText('25 kg plate').props.accessibilityState).toEqual({ checked: false });
+  expect(screen.getByText('Smallest jump you can load: 5 kg.')).toBeTruthy();
 });
 
 test('finishing with unlogged sets asks first', async () => {
